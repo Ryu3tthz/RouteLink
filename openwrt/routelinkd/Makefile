@@ -12,9 +12,11 @@ include $(INCLUDE_DIR)/cmake.mk
 define Package/routelinkd
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=RouteLink per-device traffic, wireless, latency and limits
+  TITLE:=RouteLink per-device traffic, wireless, latency and quotas
   URL:=https://github.com/tsix2019/RouteLink
-  DEPENDS:=+libubox +libubus +libuci +libblobmsg-json +libjson-c +libmnl +kmod-nf-conntrack-netlink +uclient-fetch +tc-tiny +kmod-sched-core +kmod-sched-flower +kmod-ifb +ca-bundle
+  # No tc / kmod-sched-flower: the per-device speed-limit module (sys/shaper.c, core/tcgen.c) is
+  # compiled out (RL_SPEED_LIMITS=OFF). Quotas block through nftables and need no extra kernel module.
+  DEPENDS:=+libubox +libubus +libuci +libblobmsg-json +libjson-c +libmnl +kmod-nf-conntrack-netlink +uclient-fetch +ca-bundle
 endef
 
 define Package/routelinkd/description
@@ -22,9 +24,10 @@ define Package/routelinkd/description
   accounting, and on access points the signal, rates and channel busy time
   of wireless stations (nl80211), the latency to probe targets with an
   outage log, and runs router-side speed tests (uclient-fetch). Sets
-  per-device speed limits (tc) and data quotas (nftables), logs DNS answers
-  and where devices go, and sends push messages. Serves everything over
-  ubus (object "routelink") for LuCI and the RouteLink app.
+  per-device data quotas (nftables), logs DNS answers and where devices
+  go, and sends push messages. Serves everything over ubus (object
+  "routelink") for LuCI and the RouteLink app. This build has no traffic
+  shaping and does not need tc or kmod-sched-flower.
 endef
 
 define Package/routelinkd/conffiles
@@ -36,7 +39,9 @@ define Build/Prepare
 	$(CP) ./src/* $(PKG_BUILD_DIR)/
 endef
 
-CMAKE_OPTIONS += -DRL_VERSION=$(PKG_VERSION) -DRL_BUILD_EPOCH=$(SOURCE_DATE_EPOCH)
+# Flip to ON to build the old speed-limit variant (then add +tc-tiny +kmod-sched-core
+# +kmod-sched-flower +kmod-ifb back to DEPENDS).
+CMAKE_OPTIONS += -DRL_VERSION=$(PKG_VERSION) -DRL_BUILD_EPOCH=$(SOURCE_DATE_EPOCH) -DRL_SPEED_LIMITS=OFF
 
 define Package/routelinkd/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config $(1)/lib/upgrade/keep.d \

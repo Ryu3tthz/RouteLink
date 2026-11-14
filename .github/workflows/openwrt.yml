@@ -1,6 +1,13 @@
 name: OpenWrt
 
 on:
+  # Build the no-flower ipk/apk packages on demand without waiting for the router integration tests.
+  workflow_dispatch:
+    inputs:
+      integration:
+        description: 'Also run the router integration tests (much slower)'
+        type: boolean
+        default: false
   push:
     branches: ['**']
     paths:
@@ -53,6 +60,7 @@ jobs:
   integration:
     name: accuracy on Docker (${{ matrix.release }} x86_64)
     needs: build
+    if: github.event_name != 'workflow_dispatch' || inputs.integration
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -70,12 +78,9 @@ jobs:
         with:
           name: pkg-${{ matrix.release }}-x86_64
           path: openwrt/out/${{ matrix.release }}/x86_64
-      # Speed limits (P4) need these in the host kernel the router container shares (test/agent/limits.agent.ts
-      # fails without them in CI); software offloading is optional: the tests measure without it then.
-      - name: Kernel modules for limits
-        run: |
-          sudo modprobe -a sch_htb cls_flower act_mirred ifb
-          sudo modprobe -a nf_flow_table nf_flow_table_inet nft_flow_offload || true
+      # No-flower build: no sch_htb / cls_flower / act_mirred / ifb to load. Software offloading
+      # is optional and the remaining integration tests measure without it first.
+      - run: sudo modprobe -a nf_flow_table nf_flow_table_inet nft_flow_offload || true
       - run: scripts/agent-router.sh up ${{ matrix.release }}
       - run: scripts/agent-dev-install.sh ${{ matrix.release }} x86_64
       - run: scripts/traffic-lab.sh up

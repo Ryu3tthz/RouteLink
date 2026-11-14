@@ -7,7 +7,9 @@
 'require routelink.common as rl';
 'require routelink.table as tbl';
 
-/* Speed limits and data quotas (P4): the rules in UCI, the quotas' current use, letting a device through. */
+/* Data quotas (P4): the rules in UCI, the quotas' current use, letting a device through.
+ * This build has no tc / kmod-sched-flower: per-device speed limits were removed, so a used-up
+ * quota can only cut the device off (nftables). See the `limits` capability in the ubus info. */
 
 var WEEKDAYS = [
 	[ 'mon', _('Mon') ], [ 'tue', _('Tue') ], [ 'wed', _('Wed') ], [ 'thu', _('Thu') ],
@@ -16,12 +18,6 @@ var WEEKDAYS = [
 var PERIODS = { day: _('Daily'), week: _('Weekly'), month: _('Monthly') };
 var STATES = { ok: _('OK'), warned: _('Over 80 %'), exceeded: _('Used up'), allowed: _('Let through') };
 var STATE_COLORS = { ok: '#2e9e44', warned: '#f39c12', exceeded: '#d9534f', allowed: '#2f7ef6' };
-var TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
-
-function validTime(value) {
-	var ok = !value || TIME.test(value);
-	return ok;
-}
 
 /* A MAC field with the known devices as choices; stored in capitals like the app does. */
 function macOption(s, devices, byMac) {
@@ -44,16 +40,6 @@ function macOption(s, devices, byMac) {
 function listText(section_id) {
 	var v = this.cfgvalue(section_id) || this.default, i = this.keylist.indexOf(v);
 	return '%h'.format(i >= 0 ? this.vallist[i] : v);
-}
-
-function rateOption(s, name, title) {
-	var o = s.option(form.Value, name, title);
-	o.datatype = 'uinteger';
-	o.placeholder = '0';
-	o.textvalue = function(section_id) {
-		return rl.formatKbps(this.cfgvalue(section_id));
-	};
-	return o;
 }
 
 return view.extend({
@@ -89,7 +75,7 @@ return view.extend({
 						var state = E('span', { style: 'color:' + (STATE_COLORS[q.state] || 'inherit') }, [ STATES[q.state] || q.state ]);
 						return q.state === 'allowed' ?
 							[ state, E('br'), E('small', {}, _('until %s').format(rl.formatTime(q.allow_until))) ] :
-							[ state, E('br'), E('small', {}, q.action === 'limit' ? _('then slowed down') : _('then cut off')) ];
+							[ state, E('br'), E('small', {}, _('then cut off')) ];
 					} },
 					{ title: '', attrs: { 'class': 'td right' }, render: function(q) {
 						if (q.state !== 'exceeded' && q.state !== 'warned')
@@ -128,69 +114,17 @@ return view.extend({
 		this.byMac = {};
 		devices.forEach(function(d) { self.byMac[d.mac] = d; });
 
-		var m = new form.Map('routelink', _('Limits & quotas'),
-			_('Speed limits and data quotas per device. Limits work on the LAN ports of the router, also with software offloading; traffic in hardware offloading passes by them.'));
+		var m = new form.Map('routelink', _('Data quotas'),
+			_('Internet traffic caps per device. A used-up quota cuts the device off from the internet through nftables; the local network keeps working.'));
 
-		var s = m.section(form.GridSection, 'limit', _('Speed limits'),
-			_('Rates in kbit/s (8000 = 8 Mbit/s), 0 or empty = not limited. Without days the rule applies every day; without times the whole day. A time window that ends before it starts runs past midnight.'));
-		s.anonymous = true;
-		s.addremove = true;
-		s.nodescriptions = true;
-		s.addbtntitle = _('Add speed limit');
-
-		var o = s.option(form.Flag, 'enabled', _('Enabled'));
-		o.default = o.enabled;
-		o.editable = true;
-		o.rmempty = false;
-
-		macOption(s, devices, this.byMac);
-		o = rateOption(s, 'download', _('Download (kbit/s)'));
-		o.validate = function(section_id, value) {
-			var up = +(this.section.formvalue(section_id, 'upload') || 0);
-			return +(value || 0) > 0 || up > 0 ? true : _('Set a download or an upload limit');
-		};
-		rateOption(s, 'upload', _('Upload (kbit/s)'));
-
-		o = s.option(form.MultiValue, 'weekdays', _('Days'));
-		WEEKDAYS.forEach(function(d) { o.value(d[0], d[1]); });
-		o.placeholder = _('Every day');
-		o.textvalue = function(section_id) {
-			var v = L.toArray(this.cfgvalue(section_id));
-			if (!v.length || v.length >= 7)
-				return _('Every day');
-			return WEEKDAYS.filter(function(d) { return v.indexOf(d[0]) >= 0; }).map(function(d) { return d[1]; }).join(' ');
-		};
-
-		o = s.option(form.Value, 'start_time', _('From'), _('HH:MM'));
-		o.placeholder = '20:00';
-		o.validate = function(section_id, value) {
-			return validTime(value) ? true : _('Enter a time such as 20:00');
-		};
-		o.textvalue = function(section_id) {
-			return '%h'.format(this.cfgvalue(section_id) || _('all day'));
-		};
-		o = s.option(form.Value, 'stop_time', _('Until'), _('HH:MM'));
-		o.placeholder = '23:00';
-		o.validate = function(section_id, value) {
-			var start = this.section.formvalue(section_id, 'start_time') || '';
-			if (!validTime(value))
-				return _('Enter a time such as 23:00');
-			if (!start !== !value)
-				return _('Set both times or neither');
-			return start && start === value ? _('The window cannot end when it starts') : true;
-		};
-		o.textvalue = function(section_id) {
-			return '%h'.format(this.cfgvalue(section_id) || '');
-		};
-
-		s = m.section(form.GridSection, 'quota', _('Data quotas'),
-			_('Internet traffic per day, week or month in the router time zone. At 80 % a push message goes out (if set up); at 100 % the device is cut off from the internet (the local network keeps working) or slowed down, until the next period or until you let it through.'));
+		var s = m.section(form.GridSection, 'quota', _('Data quotas'),
+			_('Internet traffic per day, week or month in the router time zone. At 80 % a push message goes out (if set up); at 100 % the device is cut off from the internet, until the next period or until you let it through.'));
 		s.anonymous = true;
 		s.addremove = true;
 		s.nodescriptions = true;
 		s.addbtntitle = _('Add quota');
 
-		o = s.option(form.Flag, 'enabled', _('Enabled'));
+		var o = s.option(form.Flag, 'enabled', _('Enabled'));
 		o.default = o.enabled;
 		o.editable = true;
 		o.rmempty = false;
@@ -235,18 +169,8 @@ return view.extend({
 		o.default = 'total';
 		o.textvalue = listText;
 
-		o = s.option(form.ListValue, 'action', _('When used up'));
-		o.value('block', _('Cut off the internet'));
-		o.value('limit', _('Slow down'));
-		o.default = 'block';
-		o.textvalue = listText;
-
-		o = rateOption(s, 'limit_download', _('Slowed download (kbit/s)'));
-		o.depends('action', 'limit');
-		o.modalonly = true;
-		o = rateOption(s, 'limit_upload', _('Slowed upload (kbit/s)'));
-		o.depends('action', 'limit');
-		o.modalonly = true;
+		/* No `action` field in this build: without tc/flower a used-up quota can only block.
+		 * Old UCI sections with action 'limit' are left alone and are interpreted as "block". */
 
 		this.quotaBox = E('div', {}, this.renderQuotas(data[2] || []));
 		poll.add(function() { return self.refreshQuotas(); }, 30);
@@ -255,12 +179,11 @@ return view.extend({
 			var notes = [];
 			if (info.limits_error)
 				notes.push(E('div', { 'class': 'alert-message warning' }, [
-					E('p', {}, [ _('Limits or blocking could not be set up: %s').format(info.limits_error) ]),
-					E('p', {}, _('Speed limits need the kernel modules of kmod-ifb, kmod-sched-core and kmod-sched-flower, and tc (tc-tiny).'))
+					E('p', {}, [ _('Quota blocking could not be set up: %s').format(info.limits_error) ])
 				]));
 			if (info.offload === 'hardware')
 				notes.push(E('div', { 'class': 'alert-message notice' },
-					_('Hardware offloading is on: offloaded connections are neither limited nor counted for quotas. Turn it off (software offloading is fine) for limits to apply.')));
+					_('Hardware offloading is on: offloaded connections are not counted for quotas. Turn it off (software offloading is fine) for quotas to work.')));
 			if (info.modules.indexOf('quotas') < 0)
 				notes.push(E('div', { 'class': 'alert-message notice' },
 					_('Quotas need traffic accounting, which only runs on a gateway.')));

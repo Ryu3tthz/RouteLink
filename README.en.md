@@ -175,8 +175,8 @@ More screenshots in [docs/screenshots/en](docs/screenshots/en).
   - Six on Android: router status, speed, devices online, system, WAN and shortcuts. ↻ on a widget reads the router in the background (with a saved password), and the system updates them about every half hour. Preview and add them in More → App Settings → Home Screen Widgets
   - Nothing happens when adding one from the app: Xiaomi, vivo, OPPO, Huawei, Honor and similar phones do not let apps add to the home screen until "Home screen shortcuts" is allowed in RouteLink's app permissions; the app says so and opens the settings page. Adding one from the launcher's widget picker always works
 - ✅ Background alerts: a router can't be reached, comes back, or sees a new device (per router, needs a saved password); monthly (on by default) and weekly (off by default) traffic report summaries that open the report when tapped
-- ✅ Rate limits (plugin): per-device download and upload limits, optionally on some days at some hours only; work with software flow offloading on
-- ✅ Data quotas (plugin): daily, weekly or monthly caps per device (monthly with a reset day), a warning at 80%, blocked or slowed down when used up, a temporary pass
+- ✅ Data quotas (plugin): daily, weekly or monthly caps per device (monthly with a reset day), a warning at 80%, cut off from the internet when used up, a temporary pass
+  - This fork's plugin **has no per-device rate limits**: they need tc and `kmod-sched-flower` and were compiled out, so installing it does not pull in `tc-tiny`, `kmod-sched-core`, `kmod-sched-flower` or `kmod-ifb`
 - ✅ Destinations and DNS log (plugin, off by default): which addresses and domains a device talks to, searchable DNS queries; a privacy note before switching it on
 - ✅ Router push notifications (plugin): new devices, watched devices arriving home or leaving, quota warnings, outages and recoveries, sent by the router itself to a Webhook, Bark, ServerChan, PushPlus, Telegram, WeCom, DingTalk or Feishu; the app need not be running
 - ✅ Home Assistant (plugin): the router publishes itself and the chosen devices through MQTT discovery: presence (wired and wireless), rates, today's use, internet connectivity, latency and loss, plus events for new devices, arrivals and departures, quotas and outages; enter an MQTT broker such as Mosquitto in the app or LuCI, nothing to code in Home Assistant
@@ -220,13 +220,14 @@ The RouteLink plugin runs on the router. It records what the app needs while it 
 - what every device uploads and downloads
 - signal, link rate and channel busy time of wireless devices (on the main router and on access points; a router that is only an access point runs just this part)
 - latency, packet loss and outages, a router-side speed test
-- rate limits, data quotas, destinations and DNS log, push notifications
+- data quotas, destinations and DNS log, push notifications, Home Assistant (no per-device rate limits in this fork)
 
 
 - **How it counts**: connection-tracking counters summed per device MAC, IPv4 and IPv6; accurate with software flow offloading on. In the Docker lab it matches the byte counts of the client's network card exactly.
 - **How long**: traffic per minute for 48 hours, per hour for 90 days, per day for 2 years; signal per minute for 7 days, per hour for 30; latency per minute for 7 days, per hour for 90, outages for a year. Data lives in `/etc/routelink` on the router, written once an hour by default on flash (every 10 minutes on other storage), capped at 32 MB, kept across firmware upgrades.
 - **Cost**: on x86 (measured in Docker), with 52 devices and 5000 connections, 0.04% of one core and 1.7 MB of memory.
 - **Runs on**: OpenWrt 23.05, 24.10 and 25.12, and firmware based on 25.12 that kept opkg (such as Kwrt); x86_64, aarch64 (cortex-a53, cortex-a72, generic), arm (cortex-a7, cortex-a9, cortex-a15), mipsel_24kc, mips_24kc.
+- **Fewer dependencies**: this fork's `routelinkd` depends only on `libubox`, `libubus`, `libuci`, `libblobmsg-json`, `libjson-c`, `libmnl`, `kmod-nf-conntrack-netlink`, `uclient-fetch` and `ca-bundle`. `opkg info routelinkd` / `apk info -a routelinkd` shows no `kmod-sched-flower`. Quotas block through nftables and need no tc.
 
 **Install**
 
@@ -263,13 +264,13 @@ The RouteLink plugin runs on the router. It records what the app needs while it 
 - **nlbwmon** resets the connection counters the plugin reads, so totals come out low while both run. The app and LuCI say so and offer to stop it.
 - **Hardware offloading** (or Turbo ACC/SFE) hides offloaded traffic from the counters; the plugin warns that totals may be low. Software offloading is fine.
 - **Time**: until the router's clock is synchronised, data stays in memory; days and months follow the router's time zone.
-- **Limits and quotas**: per-device shaping with tc on the LAN port, blocking with nftables (a table of the plugin's own, the firewall configuration is left alone); blocking cuts the connections already open too. Works with software flow offloading on: within 10% in CI on 23.05, 24.10 and 25.12. Hardware-offloaded traffic is not limited.
+- **Data quotas**: a used-up quota blocks the device through nftables (a table of the plugin's own, the firewall configuration is left alone); blocking cuts the connections already open too. This build has no per-device rate limits; old quota sections with `action 'limit'` are treated as a block. Software flow offloading is fine; hardware-offloaded traffic is not counted, so quotas may come out low.
 - **DNS log**: off by default. When on, the plugin reads only the DNS answers the router sends to LAN devices and keeps them on the router (7 days by default).
 - **Push notifications** go from the router straight to the services you set up and name the device and the event; DingTalk and Feishu can be signed.
 - **Home Assistant**: entities over MQTT (plain, for a broker on the LAN), found by Home Assistant's MQTT integration.
 - **Privacy**: the data stays on your router; the app contacts GitHub only when you check for updates or install the plugin.
 
-**LuCI pages** (Services → RouteLink): Overview, Traffic, Latency, Limits & quotas, Destinations, Push, Home Assistant and Settings. Try them on the [website](https://tsix2019.github.io/RouteLink/?lang=en#plugin) (drawn in the page, with demo data).
+**LuCI pages** (Services → RouteLink): Overview, Traffic, Latency, Data quotas, Destinations, Push, Home Assistant and Settings. Try them on the [website](https://tsix2019.github.io/RouteLink/?lang=en#plugin) (drawn in the page, with demo data).
 
 ## Security and privacy
 

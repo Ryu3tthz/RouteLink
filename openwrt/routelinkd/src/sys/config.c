@@ -224,11 +224,13 @@ void rl_config_load(rl_config *c)
 
 /* ---- limits, quotas, push channels ---- */
 
+#ifdef RL_SPEED_LIMITS
 static uint32_t get_kbps(struct uci_context *ctx, struct uci_section *s, const char *name)
 {
 	int v = get_int(ctx, s, name, 0);
 	return v > 0 ? (uint32_t)clamp(v, 8, 10000000) : 0; /* 8 kbit/s .. 10 Gbit/s */
 }
+#endif
 
 static void get_str(struct uci_context *ctx, struct uci_section *s, const char *name, char *out, size_t size)
 {
@@ -236,6 +238,7 @@ static void get_str(struct uci_context *ctx, struct uci_section *s, const char *
 	snprintf(out, size, "%s", v ? v : "");
 }
 
+#ifdef RL_SPEED_LIMITS
 /* list weekdays 'mon' … (or a space-separated option); none = every day */
 static uint8_t get_weekdays(struct uci_context *ctx, struct uci_section *s)
 {
@@ -261,6 +264,7 @@ static uint8_t get_weekdays(struct uci_context *ctx, struct uci_section *s)
 	}
 	return days;
 }
+#endif /* RL_SPEED_LIMITS */
 
 static unsigned get_events(struct uci_context *ctx, struct uci_section *s)
 {
@@ -281,6 +285,7 @@ static unsigned get_events(struct uci_context *ctx, struct uci_section *s)
 	return events;
 }
 
+#ifdef RL_SPEED_LIMITS
 static bool add_limit(rl_rules *r, size_t *cap, struct uci_context *ctx, struct uci_section *s, const rl_mac *mac)
 {
 	rl_limit_rule l = { .mac = *mac };
@@ -298,6 +303,7 @@ static bool add_limit(rl_rules *r, size_t *cap, struct uci_context *ctx, struct 
 	r->limits[r->n_limits++] = l;
 	return true;
 }
+#endif /* RL_SPEED_LIMITS */
 
 static bool add_quota(rl_rules *r, size_t *cap, struct uci_context *ctx, struct uci_section *s, const rl_mac *mac)
 {
@@ -311,12 +317,18 @@ static bool add_quota(rl_rules *r, size_t *cap, struct uci_context *ctx, struct 
 	q.limit = mb > 0 ? (uint64_t)mb << 20 : 0;
 	const char *dir = uci_lookup_option_string(ctx, s, "direction");
 	q.download_only = dir && !strcmp(dir, "download");
+#ifdef RL_SPEED_LIMITS
 	const char *action = uci_lookup_option_string(ctx, s, "action");
 	q.slow_down = action && !strcmp(action, "limit");
 	q.down_kbps = get_kbps(ctx, s, "limit_download");
 	q.up_kbps = get_kbps(ctx, s, "limit_upload");
 	if (q.slow_down && !q.down_kbps && !q.up_kbps)
 		q.slow_down = false; /* nothing to slow down to: block instead */
+#else
+	/* This build has no tc/flower, so "slow down" cannot be enforced: every used-up quota
+	 * blocks the device through nftables instead. */
+	q.slow_down = false;
+#endif
 	r->quotas = rl_grow(r->quotas, cap, r->n_quotas + 1, sizeof(rl_quota_rule));
 	r->quotas[r->n_quotas++] = q;
 	return true;
@@ -346,7 +358,10 @@ static void add_channel(rl_rules *r, size_t *cap, struct uci_context *ctx, struc
 
 void rl_config_rules(rl_rules *r)
 {
-	size_t cap_l = 0, cap_q = 0, cap_c = 0;
+	size_t cap_q = 0, cap_c = 0;
+#ifdef RL_SPEED_LIMITS
+	size_t cap_l = 0;
+#endif
 	memset(r, 0, sizeof(*r));
 	struct uci_context *ctx = uci_alloc_context();
 	struct uci_package *pkg = NULL;
@@ -357,20 +372,30 @@ void rl_config_rules(rl_rules *r)
 		uci_foreach_element(&pkg->sections, e) {
 			struct uci_section *s = uci_to_section(e);
 			rl_mac mac;
-			bool limit = !strcmp(s->type, "limit"), quota = !strcmp(s->type, "quota");
+			bool quota = !strcmp(s->type, "quota");
+#ifdef RL_SPEED_LIMITS
+			bool limit = !strcmp(s->type, "limit");
+#endif
 			if (!strcmp(s->type, "notify")) {
 				add_channel(r, &cap_c, ctx, s);
 				continue;
 			}
+#ifdef RL_SPEED_LIMITS
 			if ((!limit && !quota) || !get_bool(ctx, s, "enabled", true))
+#else
+			/* No tc/flower build: `config limit` sections are ignored (nothing could enforce them). */
+			if (!quota || !get_bool(ctx, s, "enabled", true))
+#endif
 				continue;
 			if (!rl_mac_parse(uci_lookup_option_string(ctx, s, "mac"), &mac)) {
 				syslog(LOG_WARNING, "%s %s ignored: no valid mac", s->type, s->e.name);
 				continue;
 			}
+#ifdef RL_SPEED_LIMITS
 			if (limit)
 				add_limit(r, &cap_l, ctx, s, &mac);
 			else
+#endif
 				add_quota(r, &cap_q, ctx, s, &mac);
 		}
 	}

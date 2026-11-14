@@ -15,7 +15,15 @@
 #define MAX_EVENTS_OUT 1000
 #define MAX_IPS 8
 
-static const char *const CAPABILITIES[] = { "traffic", "wifi", "latency", "speedtest", "limits", "quotas", "dns", "notify", "mqtt" };
+/* The LuCI pages and the app gate their features on `capabilities`; a no-flower build has no
+ * per-device speed limits, so "limits" is left out and both UIs simply hide that feature. */
+static const char *const CAPABILITIES[] = {
+	"traffic", "wifi", "latency", "speedtest",
+#ifdef RL_SPEED_LIMITS
+	"limits",
+#endif
+	"quotas", "dns", "notify", "mqtt"
+};
 
 static struct rl_daemon *D;
 static struct blob_buf b;
@@ -124,7 +132,9 @@ static int m_info(struct ubus_context *ctx, struct ubus_object *obj, struct ubus
 		blobmsg_add_string(&b, NULL, "latency");
 	if (D->role.gateway) {
 		blobmsg_add_string(&b, NULL, "speedtest"); /* WAN counters: gateway only */
+#ifdef RL_SPEED_LIMITS
 		blobmsg_add_string(&b, NULL, "limits");
+#endif
 	}
 	if (D->role.gateway && rl_daemon_traffic_on(D))
 		blobmsg_add_string(&b, NULL, "quotas"); /* they count the traffic records */

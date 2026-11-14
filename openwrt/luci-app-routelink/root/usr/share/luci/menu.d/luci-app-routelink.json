@@ -59,7 +59,7 @@
 	},
 
 	"admin/services/routelink/limits": {
-		"title": "Limits & Quotas",
+		"title": "Data quotas",
 		"order": 5,
 		"action": {
 			"type": "view",

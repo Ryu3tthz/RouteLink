@@ -1,0 +1,61 @@
+name: Build no-flower packages
+
+# Manual build of ONE release/architecture of the no-kmod-sched-flower packages.
+# Trigger: Actions -> "Build no-flower packages" -> Run workflow. The packages land in the
+# "noflower-<release>-<arch>" artifact (ipk for 23.05/24.10, ipk + apk for 25.12).
+#
+# The .apk files are unsigned (the release workflow is the one with the signing keys). Install them
+# with `apk add --allow-untrusted ...` or sign them with scripts/agent-build.sh + ROUTELINK_KEYS.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'OpenWrt release'
+        type: choice
+        default: '25.12.5'
+        options:
+          - '25.12.5'
+          - '24.10.8'
+          - '23.05.6'
+      arch:
+        description: 'Target architecture'
+        type: choice
+        default: 'x86_64'
+        options:
+          - 'x86_64'
+          - 'aarch64_cortex-a53'
+          - 'aarch64_cortex-a72'
+          - 'aarch64_generic'
+          - 'arm_cortex-a7_neon-vfpv4'
+          - 'arm_cortex-a9_vfpv3-d16'
+          - 'arm_cortex-a15_neon-vfpv4'
+          - 'mipsel_24kc'
+          - 'mips_24kc'
+
+jobs:
+  build:
+    name: ${{ inputs.release }} ${{ inputs.arch }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Show the dependency being removed
+        run: grep -n '^  DEPENDS' openwrt/routelinkd/Makefile
+      - name: Build ipk
+        # 23.05/24.10 are opkg only; 25.12 needs CONFIG_USE_APK= on the make command line for ipk.
+        run: |
+          case "${{ inputs.release }}" in
+            25.12.*) scripts/agent-build.sh "${{ inputs.release }}" "${{ inputs.arch }}" ipk ;;
+            *) scripts/agent-build.sh "${{ inputs.release }}" "${{ inputs.arch }}" ;;
+          esac
+      - name: Build apk (25.12 only)
+        if: startsWith(inputs.release, '25.12')
+        run: scripts/agent-build.sh "${{ inputs.release }}" "${{ inputs.arch }}" apk
+      - name: Store packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: noflower-${{ inputs.release }}-${{ inputs.arch }}
+          path: |
+            openwrt/out/${{ inputs.release }}/${{ inputs.arch }}/
+            openwrt/out/${{ inputs.release }}/${{ inputs.arch }}-ipk/
+            openwrt/out/${{ inputs.release }}/${{ inputs.arch }}-apk/
+          if-no-files-found: error

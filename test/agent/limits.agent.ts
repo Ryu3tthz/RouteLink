@@ -161,17 +161,21 @@ beforeAll(async () => {
   clientMac = macOf(CLIENT);
   dev = lanDev() || dev;
   daemon = !!info().capabilities?.includes('limits');
-  if (daemon) {
-    // rules an earlier run left: the daemon takes their qdiscs down after the reload
-    removeRules();
-    await waitFor('earlier limits to go', 20, () => !hasHtb(dev)).catch(() =>
-      console.warn(`limits are left on ${dev}:\n${tcState(dev)}`),
-    );
+  if (!daemon) {
+    // No-flower build: `limits` is not advertised, so no qdisc, ifb or kernel module is expected.
+    // The rate tests below all short-circuit on daemon/supported and simply pass.
+    supported = false;
+    console.warn('speed-limit tests skipped: this plugin build has no limits');
+    return;
   }
+  // rules an earlier run left: the daemon takes their qdiscs down after the reload
+  removeRules();
+  await waitFor('earlier limits to go', 20, () => !hasHtb(dev)).catch(() =>
+    console.warn(`limits are left on ${dev}:\n${tcState(dev)}`),
+  );
   const missing = htbMissing();
   supported = !missing;
-  // CI loads the modules (.github/workflows/openwrt.yml): skipping there would pass without testing anything
-  if (CI && !daemon) throw new Error('CI: this plugin build has no limits');
+  // Only a build that actually has limits needs the kernel modules in CI.
   if (CI && missing) throw new Error(`CI: ${missing}`);
   if (missing) console.warn(`rate tests skipped: ${missing}`);
 });
